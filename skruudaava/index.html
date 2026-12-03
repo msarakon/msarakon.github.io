@@ -133,13 +133,22 @@
     }
 
     function parseBierhaus(doc, today) {
-      const day = [...doc.querySelectorAll('.menu-day')]
-        .find(section => matchesDate(clean(section.querySelector('.menu-day-date')), today));
+      const shortWeekday = today.weekday.slice(0, 2);
+      const day = [...doc.querySelectorAll('.menu-day')].find(section => {
+        const name = clean(section.querySelector('.menu-day-name'));
+        const date = clean(section.querySelector('.menu-day-date'));
+        const label = [name, date].filter(Boolean).join(' ');
+        const weekday = name.toLocaleLowerCase('fi').match(/^[a-zäö]+/)?.[0];
+        return matchesDate(label, today, false) &&
+          (!weekday || weekday === today.weekday || weekday === shortWeekday);
+      });
       if (day == null) return [];
-      return [...day.querySelectorAll('.menu-row')].map(item => ({
+      const menuRows = day.querySelectorAll('.menu-row');
+      const rows = menuRows.length ? menuRows : day.querySelectorAll('.menu-group > li');
+      return [...rows].map(item => ({
         name: clean(item.querySelector('.menu-name')),
         details: [
-          [...item.querySelectorAll('.menu-marks abbr')].map(clean).join(', '),
+          [...item.querySelectorAll('.menu-marks abbr')].map(mark => clean(mark) || mark.getAttribute('title')).filter(Boolean).join(', '),
           clean(item.querySelector('.menu-marks-raw'))
         ].filter(Boolean).join(' ')
       })).filter(dish => dish.name);
