@@ -18,7 +18,12 @@ def fetch_menus(output_dir=Path(__file__).parent / "data"):
     successes = 0
     for restaurant_id, source in SOURCES.items():
         try:
-            request = Request(source, headers={"User-Agent": "KamppiLunchMenus/1.0"})
+            separator = "&" if "?" in source else "?"
+            request_url = source + separator + "_menu_refresh=" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+            request = Request(request_url, headers={
+                "User-Agent": "KamppiLunchMenus/1.0",
+                "Cache-Control": "no-cache",
+            })
             with urlopen(request, timeout=30) as response:
                 html = response.read().decode(response.headers.get_content_charset() or "utf-8")
             if re.search(r"<(?:html|body|div|p|ul)\b", html, re.IGNORECASE) is None:

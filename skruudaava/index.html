@@ -75,6 +75,7 @@
         id: 'bierhaus', name: 'Bierhaus Kamppi', hours: 'Annanaukio 1 / 10:30 - 14:00',
         aavaDiscount: true,
         source: 'https://www.bierhaus.fi/kamppi/',
+        menu: 'https://www.bierhaus.fi/kamppi/#viikon-lounas',
         image: './images/bierhaus.jpg',
         parse: parseBierhaus
       },
@@ -117,6 +118,10 @@
         (match[3] ? Number(match[3]) === today.year : requireYear === false));
     }
 
+    function sameDate(first, second) {
+      return first.day === second.day && first.month === second.month && first.year === second.year;
+    }
+
     function parsePalmia(doc, today) {
       const day = [...doc.querySelectorAll('.aromi-menu-language-fi .aromi-menu-day')]
         .find(section => matchesDate(clean(section.querySelector('.aromi-menu-day-name')), today));
@@ -155,27 +160,57 @@
     }
 
     function parseBruuveri(doc, today) {
-      const heading = [...doc.querySelectorAll('p, h2, h3, h4')].find(element =>
-        clean(element).toLocaleLowerCase('fi').startsWith(today.weekday + ' ') && matchesDate(clean(element), today, false));
+      const dayPattern = new RegExp('^(' + weekdays.join('|') + '|su|ma|ti|ke|to|pe|la)(?=\\s|\\d|[,:.–-]|$)', 'i');
+      const datePattern = /^\s*(\d{1,2})\.\s*(\d{1,2})\.?(?:\s*(\d{4}))?\s*$/;
+      const dayLabel = text => {
+        const day = text.match(dayPattern);
+        if (!day) return null;
+        const date = text.slice(day[0].length).replace(/^[\s,.:–-]+/, '').match(datePattern);
+        return date ? { weekday: day[0].toLocaleLowerCase('fi'), day: Number(date[1]), month: Number(date[2]), year: date[3] ? Number(date[3]) : today.year } : null;
+      };
+      const ignored = 'script, style, template, noscript, nav, header, footer, [hidden], [aria-hidden="true"]';
+      const candidates = [...doc.body.querySelectorAll('*')].filter(element => {
+        if (element.closest(ignored)) return false;
+        const label = dayLabel(clean(element));
+        return label && sameDate(label, today) &&
+          (label.weekday === today.weekday || label.weekday === today.weekday.slice(0, 2));
+      });
+      const heading = candidates.find(element => !candidates.some(child => child !== element && element.contains(child)));
       if (heading == null) return [];
-      const elements = [...doc.body.querySelectorAll('*')];
-      for (let index = elements.indexOf(heading) + 1; index < elements.length; index++) {
-        const element = elements[index];
-        if (heading.contains(element)) continue;
-        if (weekdays.some(day => clean(element).toLocaleLowerCase('fi').startsWith(day + ' ')) && /^(P|H[2-4])$/.test(element.tagName)) break;
-        if (element.tagName === 'UL') return [...element.querySelectorAll('li')].map(item => ({ name: clean(item) }));
-        if (!['P', 'STRONG'].includes(element.tagName) || !element.querySelector('br')) continue;
-        const lines = [''];
-        const appendTextLines = node => {
-          for (const child of node.childNodes) {
-            if (child.nodeType === Node.ELEMENT_NODE && child.tagName === 'BR') lines.push('');
-            else if (child.nodeType === Node.TEXT_NODE) lines[lines.length - 1] += child.textContent;
-            else appendTextLines(child);
-          }
+
+      // Use text and structural boundaries, not WordPress classes or a particular heading tag.
+      for (let scope = heading.parentElement; scope; scope = scope.parentElement) {
+        const lines = [];
+        let text = '';
+        let afterHeading = false;
+        let finished = false;
+        const flush = () => {
+          const line = text.replace(/\s+/g, ' ').trim();
+          text = '';
+          if (!line) return;
+          if (dayPattern.test(line)) finished = true;
+          if (!finished) lines.push({ name: line });
         };
-        appendTextLines(element);
-        const dishes = lines.map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
-        if (dishes.length) return dishes.map(name => ({ name }));
+        const visit = node => {
+          if (finished) return;
+          if (node === heading) {
+            afterHeading = true;
+            return;
+          }
+          if (node.nodeType === Node.TEXT_NODE) {
+            if (afterHeading) text += node.textContent;
+            return;
+          }
+          if (node.nodeType !== Node.ELEMENT_NODE || node.matches(ignored)) return;
+          const block = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIGCAPTION|FIGURE|H[1-6]|LI|MAIN|OL|P|SECTION|TABLE|TD|TH|TR|UL)$/.test(node.tagName);
+          if (block || node.tagName === 'BR') flush();
+          if (finished) return;
+          for (const child of node.childNodes) visit(child);
+          if (block) flush();
+        };
+        visit(scope);
+        flush();
+        if (lines.length || finished) return lines;
       }
       return [];
     }
@@ -252,7 +287,7 @@
         });
         if (response.ok === false) throw new Error('HTTP ' + response.status);
         const menu = await response.json();
-        if (menu.source !== (restaurant.menu || restaurant.source) ||
+        if (menu.source !== restaurant.source ||
             typeof menu.html !== 'string' || /<(?:html|body|div|p|ul)\b/i.test(menu.html) === false ||
             typeof menu.fetchedAt !== 'string' || Number.isNaN(Date.parse(menu.fetchedAt))) {
           throw new Error('Invalid cached menu');
@@ -263,9 +298,10 @@
       }
     }
 
-    async function loadRestaurant(restaurant, today) {
+    async function loadRestaurant(restaurant, today, generation) {
       const content = sections.get(restaurant.id);
       content.replaceChildren();
+      content.setAttribute('aria-busy', 'false');
       if (today.weekend) {
         appendText(content, 'p', 'Ei arkilounasta tänään.', 'status');
         return;
@@ -274,11 +310,21 @@
       content.setAttribute('aria-busy', 'true');
       try {
         const menu = await fetchMenuHtml(restaurant);
+        if (generation !== refreshGeneration) return;
+        if (!sameDate(today, helsinkiDate())) {
+          refresh();
+          return;
+        }
+        if (!sameDate(today, helsinkiDate(new Date(menu.fetchedAt)))) {
+          content.replaceChildren();
+          appendText(content, 'p', 'Tämän päivän ruokalistaa ei ole vielä päivitetty. Tarkista ravintolan oma ruokalista.', 'status');
+          return;
+        }
         const doc = new DOMParser().parseFromString(menu.html, 'text/html');
         const dishes = restaurant.parse(doc, today);
         content.replaceChildren();
         if (dishes.length === 0) {
-          appendText(content, 'p', 'Tälle päivälle ei löytynyt ruokalistaa. Tarkista ravintolan oma ruokalista.', 'status');
+          appendText(content, 'p', 'Tämän päivän ruokalistaa ei ole vielä päivitetty. Tarkista ravintolan oma ruokalista.', 'status');
           return;
         }
         const list = document.createElement('ul');
@@ -292,25 +338,46 @@
         content.append(list);
         appendText(content, 'p', 'Haettu ' + new Intl.DateTimeFormat('fi-FI', { timeZone: 'Europe/Helsinki', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(menu.fetchedAt)) + ' Suomen aikaa', 'status fetched');
       } catch {
+        if (generation !== refreshGeneration) return;
+        if (!sameDate(today, helsinkiDate())) {
+          refresh();
+          return;
+        }
         content.replaceChildren();
         appendText(content, 'p', 'Ruokalistan viimeisin päivitys ei ole saatavilla. Avaa ravintolan oma ruokalista tai yritä myöhemmin uudelleen.', 'status error');
       } finally {
-        content.setAttribute('aria-busy', 'false');
+        if (generation === refreshGeneration) content.setAttribute('aria-busy', 'false');
       }
     }
 
-    let isRefreshing = false;
+    let refreshGeneration = 0;
 
-    async function refresh() {
-      if (isRefreshing) return;
-      isRefreshing = true;
+    function refresh() {
+      const generation = ++refreshGeneration;
       const today = helsinkiDate();
       document.querySelector('#date').textContent = today.label;
-      try { await Promise.all(restaurants.map(restaurant => loadRestaurant(restaurant, today))); }
-      finally { isRefreshing = false; }
+      return Promise.all(restaurants.map(restaurant => loadRestaurant(restaurant, today, generation)));
+    }
+
+    function scheduleMidnightRefresh() {
+      const today = helsinkiDate();
+      const nextDay = new Date(Date.UTC(today.year, today.month - 1, today.day + 1));
+      const hour = Number(new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Helsinki', hour: 'numeric', hourCycle: 'h23'
+      }).format(nextDay));
+      const midnight = nextDay.getTime() - hour * 3600000;
+      setTimeout(() => {
+        refresh();
+        scheduleMidnightRefresh();
+      }, Math.max(0, midnight - Date.now()));
     }
 
     refresh();
+    scheduleMidnightRefresh();
+    setInterval(refresh, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refresh();
+    });
   </script>
 </body>
 </html>
