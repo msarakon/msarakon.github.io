@@ -115,35 +115,54 @@
       border-bottom: 1px solid var(--border);
     }
 
+    /* Work and education share rows, so each period lines up side by side */
     .experience-list {
-      position: relative;
-      padding-left: 2rem;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 2.5rem;
     }
 
-    .experience-list::before {
-      content: '';
-      position: absolute;
-      left: 7px;
-      top: 6px;
-      bottom: 6px;
-      width: 2px;
-      background: linear-gradient(180deg, var(--pink), var(--accent), var(--blue));
-      border-radius: 2px;
+    .column-head {
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      margin-bottom: 1rem;
+    }
+
+    .experience-item-empty {
+      visibility: hidden;
     }
 
     .experience-item {
       position: relative;
-      padding: 0 0 2rem 1.25rem;
+      padding: 0 0 2rem 1.75rem;
     }
 
-    .experience-item:last-child {
+    .experience-item.is-last {
       padding-bottom: 0;
     }
 
     .experience-item::before {
       content: '';
       position: absolute;
-      left: -1.95rem;
+      left: 6px;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #d4b8d2;
+    }
+
+    .experience-item.is-first::before {
+      top: 13px;
+    }
+
+
+    .experience-item::after {
+      content: '';
+      position: absolute;
+      left: 0;
       top: 6px;
       width: 14px;
       height: 14px;
@@ -153,7 +172,7 @@
       box-shadow: 0 0 0 2px #c8bfcf;
     }
 
-    .experience-item.active::before {
+    .experience-item.active::after {
       background: var(--pink);
       box-shadow: 0 0 0 2px var(--pink), 0 0 0 5px #fde8f0;
       animation: pulse 2s ease-in-out infinite;
@@ -235,12 +254,6 @@
     .skill-tag:nth-child(3n+2) { color: var(--accent); background: var(--accent-light); border-color: #d4b8d2; }
     .skill-tag:nth-child(3n+3) { color: var(--blue);   background: #e6eaf8; border-color: #b8c2e8; }
 
-    .experience-list hr {
-      border: none;
-      border-top: 1px solid var(--border);
-      margin: 0 0 2rem 0;
-    }
-
     .experience-list .skill-tag {
       font-size: 0.72rem;
       padding: 0.2rem 0.55rem;
@@ -259,11 +272,18 @@
 
     @media (max-width: 500px) {
       .hero h1 { font-size: 1.8rem; }
-      .experience-list { padding-left: 1.5rem; }
+      .experience-list { grid-template-columns: 1fr; }
+      .column-head, .experience-item-empty { display: none; }
+      .experience-item.is-last { padding-bottom: 2rem; }
+      .experience-item::before { top: 0; }
+      .experience-item.is-first::before { top: 0; }
+      .experience-item.active::before { top: 13px; }
     }
 
     @media print {
       @page { margin: 1.2cm 1.5cm; }
+
+      html { font-size: 14px; }
 
       body { background: #fff; color: #000; font-size: 10pt; }
 
@@ -303,10 +323,10 @@
 
       .experience-item { padding-bottom: 0.8rem; }
 
-      .experience-list::before { background: #ccc; }
+      .experience-item::before { background: #ccc; }
 
-      .experience-item::before,
-      .experience-item.active::before {
+      .experience-item::after,
+      .experience-item.active::after {
         background: #888;
         box-shadow: none;
         animation: none;
@@ -357,9 +377,11 @@
   <main class="container">
 
     <section>
-      <h2>Experience</h2>
+      <h2>Experience &amp; Education</h2>
       <div class="experience-list">
-        <div class="experience-item active">
+        <p class="column-head">Work</p>
+        <p class="column-head">Education</p>
+        <div class="experience-item active is-first">
           <div class="company">Aava ja Pikkujätti Oy</div>
           <p class="company-desc">
             One of the founding members of the in-house development team for a family-owned medical group providing healthcare services for all ages. 
@@ -385,7 +407,7 @@
             </li>
           </ul>
         </div>
-        <hr>
+        <div class="experience-item-empty" aria-hidden="true"></div>
         <div class="experience-item">
           <div class="company">Geometrix Oy</div>
           <p class="company-desc">Designed, developed and maintained GIS and work management B2B software products. Started in UI and graphic design, then gradually expanded into full-stack web development.</p>
@@ -407,8 +429,17 @@
             </li>
           </ul>
         </div>
-        <hr>
-        <div class="experience-item">
+        <div class="experience-item is-first">
+          <div class="company">University of Helsinki</div>
+          <ul class="role-list">
+            <li class="role-entry">
+              <span class="role">Master's Degree in Computer Science</span>
+              <span class="years">2014 — 2019</span>
+            </li>
+          </ul>
+          <p class="company-desc">Minor in Cognitive Science.</p>
+        </div>
+        <div class="experience-item is-last">
           <div class="company">Stupid Stupid Games</div>
           <p class="company-desc">Worked on concept art and a marketing page for a small indie game studio.</p>
           <span class="skill-tag">Drawing</span>
@@ -417,6 +448,15 @@
             <li class="role-entry">
               <span class="role">Graphic Artist (internship)</span>
               <span class="years">2013 — 2014</span>
+            </li>
+          </ul>
+        </div>
+        <div class="experience-item is-last">
+          <div class="company">Haaga-Helia University of Applied Sciences</div>
+          <ul class="role-list">
+            <li class="role-entry">
+              <span class="role">Bachelor's Degree in Business Information Technology</span>
+              <span class="years">2010 — 2014</span>
             </li>
           </ul>
         </div>
