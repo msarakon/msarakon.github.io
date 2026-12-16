@@ -122,6 +122,59 @@
       return first.day === second.day && first.month === second.month && first.year === second.year;
     }
 
+    function dateKey(date) {
+      return date.year + '-' + String(date.month).padStart(2, '0') + '-' + String(date.day).padStart(2, '0');
+    }
+
+    function menuWeek(today) {
+      const current = new Date(Date.UTC(today.year, today.month - 1, today.day));
+      const weekday = current.getUTCDay();
+      current.setUTCDate(current.getUTCDate() - ((weekday + 6) % 7) + ([0, 6].includes(weekday) ? 7 : 0));
+      return Array.from({ length: 5 }, (_, index) => {
+        const date = new Date(current);
+        date.setUTCDate(date.getUTCDate() + index);
+        return {
+          day: date.getUTCDate(), month: date.getUTCMonth() + 1, year: date.getUTCFullYear(),
+          weekday: weekdays[date.getUTCDay()], weekend: false
+        };
+      });
+    }
+
+    function weeklyMenuCacheKey(restaurant) {
+      return 'kamppi-lunch-week-' + restaurant.id;
+    }
+
+    function readWeeklyMenuCache(restaurant, today) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(weeklyMenuCacheKey(restaurant)));
+        const dates = menuWeek(today);
+        if (!cached || cached.week !== dateKey(dates[0]) ||
+            typeof cached.fetchedAt !== 'string' ||
+            !sameDate(today, helsinkiDate(new Date(cached.fetchedAt))) ||
+            !dates.every(date => Array.isArray(cached.days?.[dateKey(date)]) &&
+              cached.days[dateKey(date)].every(dish => dish && typeof dish.name === 'string'))) return null;
+        return cached;
+      } catch (error) {
+        console.warn('Unable to read the weekly menu cache for ' + restaurant.id, error);
+        return null;
+      }
+    }
+
+    function writeWeeklyMenuCache(restaurant, today, fetchedAt, doc) {
+      const dates = menuWeek(today);
+      const cached = {
+        week: dateKey(dates[0]),
+        fetchedAt,
+        days: Object.fromEntries(dates.map(date => [dateKey(date), restaurant.parse(doc, date)]))
+      };
+      try {
+        localStorage.setItem(weeklyMenuCacheKey(restaurant), JSON.stringify(cached));
+      } catch (error) {
+        console.warn('Unable to write the weekly menu cache for ' + restaurant.id, error);
+      }
+      return cached;
+    }
+
     function parsePalmia(doc, today) {
       const day = [...doc.querySelectorAll('.aromi-menu-language-fi .aromi-menu-day')]
         .find(section => matchesDate(clean(section.querySelector('.aromi-menu-day-name')), today));
@@ -250,6 +303,21 @@
       return element;
     }
 
+    function appendDishes(content, dishes, fetchedAt, label) {
+      const list = document.createElement('ul');
+      for (const dish of dishes) {
+        const item = document.createElement('li');
+        if (dish.category) appendMenuText(item, 'span', dish.category, 'category');
+        appendMenuText(item, 'span', dish.name);
+        if (dish.details) appendMenuText(item, 'span', dish.details, 'details');
+        list.append(item);
+      }
+      content.append(list);
+      appendText(content, 'p', label + ' ' + new Intl.DateTimeFormat('fi-FI', {
+        timeZone: 'Europe/Helsinki', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+      }).format(new Date(fetchedAt)) + ' Suomen aikaa', 'status fetched');
+    }
+
     function createSection(restaurant) {
       const article = document.createElement('article');
       article.id = restaurant.id;
@@ -302,11 +370,7 @@
       const content = sections.get(restaurant.id);
       content.replaceChildren();
       content.setAttribute('aria-busy', 'false');
-      if (today.weekend) {
-        appendText(content, 'p', 'Ei arkilounasta tänään.', 'status');
-        return;
-      }
-      appendText(content, 'p', 'Haetaan päivän ruokalistaa...', 'status');
+      appendText(content, 'p', 'Haetaan viikon ruokalistaa...', 'status');
       content.setAttribute('aria-busy', 'true');
       try {
         const menu = await fetchMenuHtml(restaurant);
@@ -321,26 +385,34 @@
           return;
         }
         const doc = new DOMParser().parseFromString(menu.html, 'text/html');
-        const dishes = restaurant.parse(doc, today);
+        const weeklyMenu = writeWeeklyMenuCache(restaurant, today, menu.fetchedAt, doc);
         content.replaceChildren();
+        if (today.weekend) {
+          appendText(content, 'p', 'Ei arkilounasta tänään.', 'status');
+          return;
+        }
+        const dishes = weeklyMenu.days[dateKey(today)] || [];
         if (dishes.length === 0) {
           appendText(content, 'p', 'Tämän päivän ruokalistaa ei ole vielä päivitetty. Tarkista ravintolan oma ruokalista.', 'status');
           return;
         }
-        const list = document.createElement('ul');
-        for (const dish of dishes) {
-          const item = document.createElement('li');
-          if (dish.category) appendMenuText(item, 'span', dish.category, 'category');
-          appendMenuText(item, 'span', dish.name);
-          if (dish.details) appendMenuText(item, 'span', dish.details, 'details');
-          list.append(item);
-        }
-        content.append(list);
-        appendText(content, 'p', 'Haettu ' + new Intl.DateTimeFormat('fi-FI', { timeZone: 'Europe/Helsinki', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(menu.fetchedAt)) + ' Suomen aikaa', 'status fetched');
+        appendDishes(content, dishes, menu.fetchedAt, 'Haettu');
       } catch {
         if (generation !== refreshGeneration) return;
         if (!sameDate(today, helsinkiDate())) {
           refresh();
+          return;
+        }
+        if (today.weekend) {
+          content.replaceChildren();
+          appendText(content, 'p', 'Ei arkilounasta tänään.', 'status');
+          return;
+        }
+        const cached = readWeeklyMenuCache(restaurant, today);
+        const cachedDishes = cached?.days[dateKey(today)] || [];
+        if (cachedDishes.length > 0) {
+          content.replaceChildren();
+          appendDishes(content, cachedDishes, cached.fetchedAt, 'Tallennettu');
           return;
         }
         content.replaceChildren();
